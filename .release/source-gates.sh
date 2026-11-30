@@ -71,6 +71,9 @@ python3 qa/wx_runtime_abi_check.py --self-test
 python3 qa/wix_runtime_abi_source_check.py
 python3 qa/hotfix25_no_reboot_source_check.py
 python3 qa/hotfix25_runtime_version_source_check.py
+python3 qa/promotion_guard_check.py
+bash -n .release/promotion-release-guard.sh
+bash -n .release/verify-promotion-approval.sh
 
 artifact_workflow='.github/workflows/native-installer-candidate.yml'
 legacy_input='qa/fetch_pinned_rc1_qa_runtime.ps1'

@@ -1,5 +1,11 @@
 # Changelog
 
+## Build12 Hotfix25 — RC2 promotion hardening (not published)
+- Correct stale Hotfix16 CLI version/help labels in the disposable source build; require actual compiled CLI version/help/self-test in both Windows build lanes. Preserve the pinned historical CLI source.
+- Bind manual promotion to the protected-main dispatch SHA and a repository Owner comment on existing work item #18 that attests exact candidate report review, final UAT and release authorization; do not claim a machine AV scan from caller-entered counts.
+- Stage a draft, verify exact bytes, recheck Owner approval and main SHA, publish only the verified draft, then verify public hashes and tag. Withdrawal fails closed and verifies release/tag absence, including partial creation cases; never withdraw a release owned by a different run.
+- Reconcile historical PR QA and OFFICE About UAT evidence without asserting new-head CI or final candidate acceptance.
+
 ## Build12 Hotfix25 — runtime version identity fix (QA-only)
 - Fix About and Welcome displaying stale `Build12-Hotfix16` while the source-built Hotfix25 runtime is installed. Introduce a fail-closed disposable-source runtime overlay, preserving the historical pinned baseline; gate exact About/Welcome `Build12-Hotfix25` identity before Windows packaging. Previous QA Setup/EXE hashes remain valid as historical evidence only.
 

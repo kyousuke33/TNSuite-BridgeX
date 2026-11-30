@@ -19,34 +19,14 @@ on:
         description: SHA-256 of the exact canonical-main portable ZIP
         required: true
         type: string
-      installer_virustotal_url:
-        description: VirusTotal URL for the exact installer SHA-256
+      approval_comment_id:
+        description: Owner-authored exact candidate AV/UAT/release approval on issue 18
         required: true
         type: string
-      portable_virustotal_url:
-        description: VirusTotal URL for the exact portable SHA-256
-        required: true
-        type: string
-      installer_virustotal_malicious:
-        description: VirusTotal malicious engine count for installer; must be 0
-        required: true
-        default: '0'
-        type: string
-      installer_virustotal_suspicious:
-        description: VirusTotal suspicious engine count for installer; must be 0
-        required: true
-        default: '0'
-        type: string
-      portable_virustotal_malicious:
-        description: VirusTotal malicious engine count for portable; must be 0
-        required: true
-        default: '0'
-        type: string
-      portable_virustotal_suspicious:
-        description: VirusTotal suspicious engine count for portable; must be 0
-        required: true
-        default: '0'
-        type: string
+
+concurrency:
+  group: bridgex-rc2-promotion
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -54,12 +34,22 @@ permissions:
 jobs:
   promote:
     name: Promote exact verified artifact
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
     permissions:
       contents: write
       actions: read
+      issues: read
 
     steps:
+      - name: Validate dispatch source before checkout
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA" == "$GITHUB_SHA" ]]
+
       - name: Checkout exact source SHA
         uses: actions/checkout@v4
         with:
@@ -113,22 +103,8 @@ jobs:
           [[ "$run_conclusion" == 'success' ]] || { echo "PROMOTION_RUN_CONCLUSION=FAIL actual=$run_conclusion"; exit 42; }
           [[ "$run_name" == 'BridgeX Governance Gates' ]] || { echo "PROMOTION_RUN_NAME=FAIL actual=$run_name"; exit 42; }
 
-          if gh release view 'v0.5-Build12-Hotfix16' --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo 'WITHDRAWN_HOTFIX16_RELEASE_PRESENT=FAIL'
-            exit 42
-          fi
-          if git ls-remote --exit-code --tags origin 'refs/tags/v0.5-Build12-Hotfix16' >/dev/null 2>&1; then
-            echo 'WITHDRAWN_HOTFIX16_TAG_PRESENT=FAIL'
-            exit 42
-          fi
-          if gh release view "$request_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo 'PROMOTION_TARGET_RELEASE_ALREADY_EXISTS=FAIL'
-            exit 42
-          fi
-          if git ls-remote --exit-code --tags origin "refs/tags/$request_tag" >/dev/null 2>&1; then
-            echo 'PROMOTION_TARGET_TAG_ALREADY_EXISTS=FAIL'
-            exit 42
-          fi
+          bash .release/promotion-release-guard.sh assert-absent v0.5-Build12-Hotfix16
+          bash .release/promotion-release-guard.sh assert-absent "$request_tag"
 
           echo "BRIDGEX_RELEASE_TAG=$request_tag" >> "$GITHUB_ENV"
           echo "BRIDGEX_RELEASE_TITLE=$request_title" >> "$GITHUB_ENV"
@@ -148,17 +124,11 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.build_run_id }}
 
-      - name: Validate hashes and exact VirusTotal evidence
+      - name: Validate exact candidate bytes
         shell: bash
         env:
           INSTALLER_SHA256_INPUT: ${{ inputs.installer_sha256 }}
           PORTABLE_SHA256_INPUT: ${{ inputs.portable_sha256 }}
-          INSTALLER_VT_URL: ${{ inputs.installer_virustotal_url }}
-          PORTABLE_VT_URL: ${{ inputs.portable_virustotal_url }}
-          INSTALLER_VT_MALICIOUS: ${{ inputs.installer_virustotal_malicious }}
-          INSTALLER_VT_SUSPICIOUS: ${{ inputs.installer_virustotal_suspicious }}
-          PORTABLE_VT_MALICIOUS: ${{ inputs.portable_virustotal_malicious }}
-          PORTABLE_VT_SUSPICIOUS: ${{ inputs.portable_virustotal_suspicious }}
         run: |
           set -euo pipefail
 
@@ -185,32 +155,28 @@ jobs:
             sha256sum --check --strict SHA256SUMS.txt
           )
 
-          [[ "$INSTALLER_VT_MALICIOUS" == '0' ]] || { echo "INSTALLER_VIRUSTOTAL_MALICIOUS=FAIL count=$INSTALLER_VT_MALICIOUS"; exit 42; }
-          [[ "$INSTALLER_VT_SUSPICIOUS" == '0' ]] || { echo "INSTALLER_VIRUSTOTAL_SUSPICIOUS=FAIL count=$INSTALLER_VT_SUSPICIOUS"; exit 42; }
-          [[ "$PORTABLE_VT_MALICIOUS" == '0' ]] || { echo "PORTABLE_VIRUSTOTAL_MALICIOUS=FAIL count=$PORTABLE_VT_MALICIOUS"; exit 42; }
-          [[ "$PORTABLE_VT_SUSPICIOUS" == '0' ]] || { echo "PORTABLE_VIRUSTOTAL_SUSPICIOUS=FAIL count=$PORTABLE_VT_SUSPICIOUS"; exit 42; }
-
-          [[ "$INSTALLER_VT_URL" == "https://www.virustotal.com/gui/file/$installer_hash"* ]] || {
-            echo 'INSTALLER_VIRUSTOTAL_EXACT_HASH_URL=FAIL'
-            exit 42
-          }
-          [[ "$PORTABLE_VT_URL" == "https://www.virustotal.com/gui/file/$portable_hash"* ]] || {
-            echo 'PORTABLE_VIRUSTOTAL_EXACT_HASH_URL=FAIL'
-            exit 42
-          }
-
           echo "INSTALLER_SHA256=$installer_hash" >> "$GITHUB_ENV"
           echo "PORTABLE_SHA256=$portable_hash" >> "$GITHUB_ENV"
-          echo "INSTALLER_VIRUSTOTAL_URL=$INSTALLER_VT_URL" >> "$GITHUB_ENV"
-          echo "PORTABLE_VIRUSTOTAL_URL=$PORTABLE_VT_URL" >> "$GITHUB_ENV"
+          echo "INSTALLER_VIRUSTOTAL_URL=https://www.virustotal.com/gui/file/$installer_hash" >> "$GITHUB_ENV"
+          echo "PORTABLE_VIRUSTOTAL_URL=https://www.virustotal.com/gui/file/$portable_hash" >> "$GITHUB_ENV"
           echo 'RELEASE_ASSET_SHA256=PASS'
-          echo 'INSTALLER_VIRUSTOTAL_EXACT_ARTIFACT=PASS'
-          echo 'PORTABLE_VIRUSTOTAL_EXACT_ARTIFACT=PASS'
-          echo 'VIRUSTOTAL_MALICIOUS_COUNT=0'
-          echo 'VIRUSTOTAL_SUSPICIOUS_COUNT=0'
+
+      - name: Verify Owner exact-candidate approval
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_LOGIN: ${{ github.repository_owner }}
+          APPROVAL_COMMENT_ID: ${{ inputs.approval_comment_id }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          bash .release/verify-promotion-approval.sh
 
       - name: Write verified release notes
         shell: bash
+        env:
+          APPROVAL_COMMENT_ID: ${{ inputs.approval_comment_id }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
         run: |
           set -euo pipefail
           cat > verified-release/release-notes-verified.md <<EOF
@@ -256,8 +222,10 @@ jobs:
           ## Xác minh phát hành
 
           Source SHA: ${BRIDGEX_SOURCE_SHA}  
-          Canonical main build run: ${{ inputs.build_run_id }}  
+          Canonical main build run: ${BUILD_RUN_ID}  
           RCP profile: ${RCP_RELEASE_PROFILE}
+          Owner-reviewed AV/UAT/release authorization: https://github.com/${GITHUB_REPOSITORY}/issues/18#issuecomment-${APPROVAL_COMMENT_ID}
+          Promotion run: ${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}
 
           > BridgeX được phát triển độc lập từ FileZilla Client 3.70.6. Đây không phải sản phẩm chính thức của FileZilla Project.
           EOF
@@ -277,19 +245,21 @@ jobs:
           echo 'CANONICAL_MAIN_SOURCE=PASS'
           echo 'CANONICAL_MAIN_ARTIFACT_REUSE=PASS'
           echo 'RELEASE_ASSET_SHA256=PASS'
-          echo 'VIRUSTOTAL_EXACT_ARTIFACT_GATE=PASS'
+          echo 'AV_EVIDENCE=OWNER_ATTESTED_REPORT_REVIEW_NOT_MACHINE_SCAN'
           echo 'GUI_RUNTIME=NOT_VERIFIED_BY_RELEASE_WORKFLOW'
           echo 'PRODUCTION_HOST_ACCESS=NONE'
           echo 'DATABASE_EXECUTION=NOT_PERFORMED'
-          echo 'BRIDGEX_PROMOTION_ACCEPTANCE=PASS'
+          echo 'BRIDGEX_PROMOTION_PREPUBLICATION_CHECKS=PASS'
 
-      - name: Publish exact verified assets
+      - name: Stage exact assets as draft (not public)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           assets='verified-release/release-assets'
+          bash .release/promotion-release-guard.sh assert-absent "$BRIDGEX_RELEASE_TAG"
+          echo 'PROMOTION_CREATION_ATTEMPTED=yes' >> "$GITHUB_ENV"
           gh release create "$BRIDGEX_RELEASE_TAG" \
             "$assets/${BUILD_NAME}-Setup.exe#Windows x64 installer" \
             "$assets/${BUILD_NAME}.zip#Windows x64 portable" \
@@ -298,12 +268,12 @@ jobs:
             --target "$BRIDGEX_SOURCE_SHA" \
             --title "$BRIDGEX_RELEASE_TITLE" \
             --notes-file verified-release/release-notes-verified.md \
+            --draft \
             --prerelease \
             --latest=false
-          echo 'PROMOTION_RELEASE_CREATED=yes' >> "$GITHUB_ENV"
-          echo 'GITHUB_RELEASE_PUBLISHED=PASS'
+          echo 'PROMOTION_DRAFT_CREATED=PASS'
 
-      - name: Verify published artifact bytes
+      - name: Verify draft artifact bytes
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -326,19 +296,46 @@ jobs:
             cd published-verify
             sha256sum --check --strict SHA256SUMS.txt
           )
-          echo 'PUBLISHED_ASSET_IMMUTABILITY_QA=PASS'
-          echo 'GITHUB_RELEASE_POST_PUBLISH_VERIFY=PASS'
+          echo 'DRAFT_ASSET_IMMUTABILITY_QA=PASS'
 
-      - name: Withdraw promotion if post-publish verification fails
-        if: failure()
+      - name: Publish verified draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_LOGIN: ${{ github.repository_owner }}
+          APPROVAL_COMMENT_ID: ${{ inputs.approval_comment_id }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          bash .release/verify-promotion-approval.sh
+          bash .release/promotion-release-guard.sh assert-main "$BRIDGEX_SOURCE_SHA"
+          gh release edit "$BRIDGEX_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+
+      - name: Verify public release and exact bytes
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ "${PROMOTION_RELEASE_CREATED:-no}" == 'yes' ]]; then
-            gh release delete 'v0.5.0-build12-hotfix25-rc2' --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
-            echo 'FAILED_PROMOTION_RELEASE_WITHDRAWN=PASS'
+          gh release view "$BRIDGEX_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName | jq -e --arg tag "$BRIDGEX_RELEASE_TAG" '.isDraft == false and .isPrerelease == true and .tagName == $tag'
+          bash .release/promotion-release-guard.sh assert-tag "$BRIDGEX_RELEASE_TAG" "$BRIDGEX_SOURCE_SHA"
+          mkdir -p published-verify-final
+          gh release download "$BRIDGEX_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir published-verify-final --pattern "${BUILD_NAME}-Setup.exe" --pattern "${BUILD_NAME}.zip" --pattern 'SHA256SUMS.txt'
+          [[ "$(sha256sum "published-verify-final/${BUILD_NAME}-Setup.exe" | awk '{print $1}')" == "$INSTALLER_SHA256" ]]
+          [[ "$(sha256sum "published-verify-final/${BUILD_NAME}.zip" | awk '{print $1}')" == "$PORTABLE_SHA256" ]]
+          (cd published-verify-final && sha256sum --check --strict SHA256SUMS.txt)
+          echo 'GITHUB_RELEASE_PUBLISHED=PASS'
+          echo 'GITHUB_RELEASE_POST_PUBLISH_VERIFY=PASS'
+
+      - name: Withdraw this run's release if promotion fails
+        if: failure() || cancelled()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${PROMOTION_CREATION_ATTEMPTED:-no}" == 'yes' ]]; then
+            bash .release/promotion-release-guard.sh withdraw 'v0.5.0-build12-hotfix25-rc2'
           else
-            echo 'FAILED_PROMOTION_RELEASE_NOT_CREATED=PASS'
+            echo 'PROMOTION_CREATION_NOT_ATTEMPTED'
           fi

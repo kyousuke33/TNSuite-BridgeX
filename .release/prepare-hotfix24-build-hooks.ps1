@@ -47,6 +47,15 @@ $build = $build.Replace($exeNeedle, $exeReplacement)
 & python.exe .\qa\patch_wx_build_runtime.py $buildPath
 if ($LASTEXITCODE -ne 0) { throw "HF24_WX_ABI_PATCH_FAILED=$LASTEXITCODE" }
 
+$cliPath = '.\cli\bridgex-cli.cpp'
+$cli = Get-Content -LiteralPath $cliPath -Raw -Encoding UTF8
+$oldCli = '0.5-Build12-Hotfix16'
+$newCli = '0.5-Build12-Hotfix25'
+if ([regex]::Matches($cli,[regex]::Escape($oldCli)).Count -ne 2 -or $cli.Contains($newCli)) { throw 'HF25_CLI_VERSION_ANCHOR_FAIL' }
+$cli = $cli.Replace($oldCli,$newCli)
+[IO.File]::WriteAllText((Resolve-Path $cliPath),$cli,[Text.UTF8Encoding]::new($false))
+Write-Host 'HF25_CLI_SOURCE_VERSION=PASS'
+
 $icon = '.\assets\branding\BridgeX-AppIcon.ico'
 $sidebar = '.\installer\BridgeX-Setup-Sidebar.bmp'
 if ((Get-FileHash -Algorithm SHA256 $icon).Hash.ToLowerInvariant() -ne $env:ICON_SHA256) { throw 'HF24_CANONICAL_ICON_HASH_FAIL' }
